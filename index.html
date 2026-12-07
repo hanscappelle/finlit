@@ -786,7 +786,7 @@
           investments: {
             title: "Investeringen", subtitle: "Je beleggingsposities.", add: "Investering toevoegen", singular: "Investering",
             chartTitle: "Waarde per investering", chartNote: "Huidige waarde van je posities", breakdownTitle: "Verdeling per type", tableTitle: "Jouw investeringen", tableNote: "Huidige waarde van je posities",
-            groupLabel: "Type", groupPlaceholder: "Bijv. ETF", groupOptions: ["ETF", "Aandelen", "Crypto", "Obligaties", "Vastgoed", "Spaargeld", "Overig"], amountLabel: "Huidige waarde", dateLabel: "Aankoopdatum (optioneel)", amountHeader: "Waarde",
+            groupLabel: "Type", groupPlaceholder: "Bijv. ETF", groupOptions: ["ETF", "Aandelen", "Crypto", "Obligaties", "Vastgoed", "Spaargeld", "Spaarrekening", "Overig"], amountLabel: "Huidige waarde", dateLabel: "Aankoopdatum (optioneel)", amountHeader: "Waarde",
             metrics: ["Totale waarde", "Gemiddeld rendement", "Aantal posities", "Totale prognose*"],
           },
           loans: {
@@ -867,6 +867,44 @@
           if (Number.isNaN(d.getTime())) return "—";
           return new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "short", year: "numeric" }).format(d);
         };
+        const localDateValue = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+        function fullMonthsBetween(startValue, endValue) {
+          const start = parseDate(startValue);
+          const end = parseDate(endValue);
+          if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 0;
+          let months = (end.getFullYear() - start.getFullYear()) * 12 + end.getMonth() - start.getMonth();
+          const anniversaryDay = Math.min(start.getDate(), new Date(end.getFullYear(), end.getMonth() + 1, 0).getDate());
+          if (end.getDate() < anniversaryDay) months--;
+          return Math.max(0, months);
+        }
+        function loanBalance(entry, today = localDateValue()) {
+          const enteredBalance = Number(entry.amount) || 0;
+          const monthlyPayment = Number(entry.monthlyPayment) || 0;
+          if (!(monthlyPayment > 0)) return enteredBalance;
+          const balanceDate = entry.balanceDate || today;
+          const elapsedMonths = fullMonthsBetween(balanceDate, today);
+          const residual = Math.min(enteredBalance, Math.max(0, Number(entry.residual) || 0));
+          return Math.max(residual, enteredBalance - monthlyPayment * elapsedMonths);
+        }
+        function loanDurationLabel(entry, today = localDateValue()) {
+          const monthlyPayment = Number(entry.monthlyPayment) || 0;
+          let months;
+          if (monthlyPayment > 0) {
+            const balance = loanBalance(entry, today);
+            const residual = Math.min(balance, Math.max(0, Number(entry.residual) || 0));
+            months = Math.ceil(Math.max(0, balance - residual) / monthlyPayment);
+          } else if (entry.date && parseDate(entry.date) >= parseDate(today)) {
+            months = fullMonthsBetween(today, entry.date);
+          } else if (entry.date) {
+            return "Einddatum verstreken";
+          } else {
+            return "Looptijd onbekend";
+          }
+          if (months === 0) return "Eindbedrag bereikt";
+          const years = Math.floor(months / 12);
+          const remainingMonths = months % 12;
+          return `Nog ca. ${years ? `${years} jr${remainingMonths ? ` ${remainingMonths} mnd` : ""}` : `${remainingMonths} mnd`}`;
+        }
         const monthKey = (date) => {
           const d = parseDate(date);
           return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -1229,10 +1267,10 @@
             </div>`;
           $("#comparison-next").disabled = comparisonPeriodOffset >= 0;
         }
-        const sum = (entries) => entries.reduce((total, entry) => total + Number(typeof entry === "number" ? entry : entry.amount || 0), 0);
-        const groupTotals = (entries) => entries.reduce((totals, entry) => {
+        const sum = (entries, amountOf = (entry) => Number(typeof entry === "number" ? entry : entry.amount || 0)) => entries.reduce((total, entry) => total + amountOf(entry), 0);
+        const groupTotals = (entries, amountOf = (entry) => Number(entry.amount || 0)) => entries.reduce((totals, entry) => {
           const key = entry.group || "Overig";
-          totals[key] = (totals[key] || 0) + Number(entry.amount || 0);
+          totals[key] = (totals[key] || 0) + amountOf(entry);
           return totals;
         }, {});
         const latestItems = (entries) => [...entries].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
@@ -1730,7 +1768,7 @@
         }
         function renderMetrics() {
           const selected = periodEntries(currentView);
-          const total = sum(selected);
+          const total = currentView === "loans" ? sum(selected, loanBalance) : sum(selected);
           const card = $("#metrics");
           const count = selected.length;
           if (currentView === "income" || currentView === "expenses") {
@@ -1796,7 +1834,7 @@
             return;
           }
           if (currentView === "loans") {
-            const loans = data.loans.filter((entry) => !entry.hidden && Number(entry.amount) > 0).sort((a, b) => Number(b.amount) - Number(a.amount));
+            const loans = data.loans.filter((entry) => !entry.hidden && loanBalance(entry) > 0).sort((a, b) => loanBalance(b) - loanBalance(a));
             chart.classList.toggle("empty-chart", !loans.length);
             chart.classList.toggle("loan-chart", loans.length > 0);
             if (!loans.length) {
@@ -1804,9 +1842,9 @@
               return;
             }
             // De balk is relatief aan het initiële bedrag (indien bekend); anders aan de grootste lening.
-            const scale = Math.max(...loans.map((entry) => Math.max(Number(entry.amount), Number(entry.initialAmount) || 0)));
+            const scale = Math.max(...loans.map((entry) => Math.max(loanBalance(entry), Number(entry.initialAmount) || 0)));
             chart.innerHTML = loans.map((entry) => {
-              const amount = Number(entry.amount);
+              const amount = loanBalance(entry);
               const initial = Number(entry.initialAmount) || 0;
               const repaid = initial > amount ? Math.round((initial - amount) / initial * 100) : null;
               const tip = `${entry.title}: ${money(amount)} openstaand${initial ? ` van ${money(initial)}` : ""}${repaid !== null ? ` (${repaid}% afgelost)` : ""}`;
@@ -1834,7 +1872,7 @@
 
         function renderBreakdown() {
           const entries = periodEntries(currentView);
-          const totals = groupTotals(entries);
+          const totals = groupTotals(entries, currentView === "loans" ? loanBalance : undefined);
           const sorted = Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, 10);
           const max = sorted[0]?.[1] || 0;
           const showShare = currentView === "investments";
@@ -1889,7 +1927,7 @@
             if (currentGroupFilter && (entry.group || "Overig") !== currentGroupFilter) return false;
             if (currentTagFilter && !(entry.tags || []).includes(currentTagFilter)) return false;
             const textMatches = `${entry.title} ${entry.group} ${(entry.tags || []).join(" ")} ${entry.note || ""}`.toLocaleLowerCase("nl").includes(query);
-            const amountMatches = !entry.hidden && amountCents !== null && Math.round(Number(entry.amount) * 100) === amountCents;
+            const amountMatches = !entry.hidden && amountCents !== null && Math.round(Number(currentView === "loans" ? loanBalance(entry) : entry.amount) * 100) === amountCents;
             if (!textMatches && !amountMatches) return false;
             if (dateFrom || dateTo) {
               if (!entry.date || (dateFrom && entry.date < dateFrom) || (dateTo && entry.date > dateTo)) return false;
@@ -1970,7 +2008,7 @@
                 : currentView === "investments"
                   ? `<td>${entry.date ? dateString(entry.date) : "—"}</td><td>${entry.rate === "" || entry.rate == null ? "—" : `<span class="${Number(entry.rate) >= 0 ? "positive" : "negative"}">${Number(entry.rate) > 0 ? "+" : ""}${Number(entry.rate).toLocaleString("nl-NL")}%</span>`}</td>`
                   : `<td>${dateString(entry.date)}</td>`;
-              const itemSubtitle = entry.hidden ? "Bedrag verborgen · uitgesloten van grafieken" : entry.importedFrom === "Belfius" ? "Belfius · bankafschrift" : entry.transferSource ? `Overgeboekt uit ${entry.transferSource}` : currentView === "loans" ? ["Openstaand bedrag", entry.monthlyPayment ? `${tableMoney(entry.monthlyPayment)} per maand` : "", entry.residual ? `restbedrag ${tableMoney(entry.residual)}` : ""].filter(Boolean).join(" · ") : currentView === "investments" ? (hasForecast(entry) ? `Prognose: ${[2, 4, 8].map((years) => `${tableMoney(forecastValue(entry, years))} (${years} jr)`).join(" · ")}` : "Huidige marktwaarde") : "Eenmalig";
+              const itemSubtitle = entry.hidden ? "Bedrag verborgen · uitgesloten van grafieken" : entry.importedFrom === "Belfius" ? "Belfius · bankafschrift" : entry.transferSource ? `Overgeboekt uit ${entry.transferSource}` : currentView === "loans" ? [`Saldo per ${dateString(entry.balanceDate || localDateValue())}`, entry.monthlyPayment ? `${tableMoney(entry.monthlyPayment)} per maand` : "", entry.residual ? `restbedrag ${tableMoney(entry.residual)}` : "", loanDurationLabel(entry)].filter(Boolean).join(" · ") : currentView === "investments" ? (hasForecast(entry) ? `Prognose: ${[2, 4, 8].map((years) => `${tableMoney(forecastValue(entry, years))} (${years} jr)`).join(" · ")}` : "Huidige marktwaarde") : "Eenmalig";
               const tagColor = groupColor(entry.group);
               const entryTags = (entry.tags || []).map((tag) => `<button class="item-tag" type="button" data-action="filter-tag" data-tag="${escapeHTML(tag)}" aria-pressed="${currentTagFilter === tag}" aria-label="Filter op tag ${escapeHTML(tag)}" title="Filter op tag ${escapeHTML(tag)}">${escapeHTML(tag)}</button>`).join("");
               const transferButton = !entry.hidden && (currentView === "income" || currentView === "expenses")
@@ -1981,7 +2019,7 @@
                 <td><div class="item-main">${escapeHTML(entry.title)}</div><div class="item-sub ${entry.hidden ? "item-sub-hidden" : ""}">${itemSubtitle}</div>${entry.note ? `<div class="item-note">${escapeHTML(entry.note)}</div>` : ""}</td>
                 <td><div class="category-cell"><button class="tag tag-filter" type="button" data-action="filter-group" data-group="${escapeHTML(entry.group || "Overig")}" aria-pressed="${currentGroupFilter === (entry.group || "Overig")}" aria-label="Filter op categorie ${escapeHTML(entry.group || "Overig")}" title="Filter op ${escapeHTML(entry.group || "Overig")}" style="color:${tagColor};background:${tagColor}20"><span class="tag-dot" style="background:${tagColor}"></span>${escapeHTML(entry.group || "Overig")}</button>${entryTags ? `<div class="item-tags">${entryTags}</div>` : ""}</div></td>
                 ${extraCells}
-                <td class="amount ${entry.hidden ? "hidden-amount" : ""}">${entry.hidden ? "Verborgen" : tableMoney(entry.amount)}</td>
+                <td class="amount ${entry.hidden ? "hidden-amount" : ""}">${entry.hidden ? "Verborgen" : tableMoney(currentView === "loans" ? loanBalance(entry) : entry.amount)}</td>
                 <td><div class="row-actions">
                   ${transferButton}
                   ${visibilityButton}
@@ -2010,7 +2048,7 @@
             $("#bulk-visibility").disabled = true;
           }
           $("#table-count").textContent = `${invalidRange ? "De startdatum valt na de einddatum" : `${filtered.length} ${filtered.length === 1 ? "regel" : "regels"}`}${currentPeriod() !== "all" && currentView !== "investments" && currentView !== "loans" ? ` · ${$("#period-select").selectedOptions[0].textContent.toLocaleLowerCase("nl")}` : ""}`;
-          $("#table-total").textContent = tableMoney(sum(filtered.filter((entry) => !entry.hidden)));
+          $("#table-total").textContent = tableMoney(currentView === "loans" ? sum(filtered.filter((entry) => !entry.hidden), loanBalance) : sum(filtered.filter((entry) => !entry.hidden)));
           $("#table-total-note").textContent = filtered.some((entry) => entry.hidden) ? "verborgen bedragen niet meegerekend" : "";
         }
 
@@ -2039,8 +2077,8 @@
           return entries
             .map((entry, index) => ({ entry, index }))
             .sort((a, b) => {
-              const left = a.entry[key];
-              const right = b.entry[key];
+              const left = key === "amount" && currentView === "loans" ? loanBalance(a.entry) : a.entry[key];
+              const right = key === "amount" && currentView === "loans" ? loanBalance(b.entry) : b.entry[key];
               if (key === "date" && (!left || !right)) {
                 if (!left && !right) return a.index - b.index;
                 return left ? -1 : 1;
@@ -2056,12 +2094,12 @@
             .map(({ entry }) => entry);
         }
 
-        function fieldMarkup(id, label, type, options, value = "", placeholder = "", full = false, required = true, step = "") {
+        function fieldMarkup(id, label, type, options, value = "", placeholder = "", full = false, required = true, step = "", wrapperId = "") {
           const cls = full ? "field full" : "field";
           if (type === "select") {
-            return `<div class="${cls}"><label for="${id}">${label}</label><select id="${id}" name="${id}" ${required ? "required" : ""}><option value="">Kies een optie</option>${options.map((option) => `<option value="${escapeHTML(option)}" ${value === option ? "selected" : ""}>${escapeHTML(option)}</option>`).join("")}</select></div>`;
+            return `<div${wrapperId ? ` id="${wrapperId}"` : ""} class="${cls}"><label for="${id}">${label}</label><select id="${id}" name="${id}" ${required ? "required" : ""}><option value="">Kies een optie</option>${options.map((option) => `<option value="${escapeHTML(option)}" ${value === option ? "selected" : ""}>${escapeHTML(option)}</option>`).join("")}</select></div>`;
           }
-          return `<div class="${cls}"><label for="${id}">${label}</label><input id="${id}" name="${id}" type="${type}" value="${escapeHTML(value)}" placeholder="${escapeHTML(placeholder)}" ${required ? "required" : ""}${type === "number" ? ` min="${id === "rate" ? "-100" : "0"}" step="${step || "0.01"}"` : ""}></div>`;
+          return `<div${wrapperId ? ` id="${wrapperId}"` : ""} class="${cls}"><label for="${id}">${label}</label><input id="${id}" name="${id}" type="${type}" value="${escapeHTML(value)}" placeholder="${escapeHTML(placeholder)}" ${required ? "required" : ""}${type === "number" ? ` min="${id === "rate" ? "-100" : "0"}" step="${step || "0.01"}"` : ""}></div>`;
         }
         function openModal(entry = null) {
           activeTransferId = null;
@@ -2075,6 +2113,7 @@
           const group = entry?.group || "";
           const amount = entry?.amount ?? "";
           const date = entry?.date || "";
+          const balanceDate = entry?.balanceDate || localDateValue();
           const rate = entry?.rate ?? "";
           const titleLabel = currentView === "loans" ? "Naam lening" : currentView === "investments" ? "Naam investering" : "Omschrijving";
           const dateType = currentView === "loans" ? "date" : "date";
@@ -2083,14 +2122,15 @@
           fields += fieldMarkup("group", config.groupLabel, "select", groupOptionsFor(currentView, group), group);
           fields += fieldMarkup("amount", config.amountLabel, "number", [], amount, "0,00", false, true, "0.01");
           fields += fieldMarkup("date", config.dateLabel, dateType, [], date, "", false, dateRequired);
+          if (currentView === "loans") fields += fieldMarkup("balanceDate", "Saldo op datum", "date", [], balanceDate, "", false, true);
           fields += `<div class="field full"><label for="tags">Tags (optioneel)</label><input id="tags" name="tags" type="text" maxlength="500" value="${escapeHTML((entry?.tags || []).join(", "))}" placeholder="Bijv. Vakantie, Zakelijk"><p class="field-hint">Scheid tags met komma’s. Tags zijn alleen labels en tellen bedragen niet extra mee.</p></div>`;
           if (currentView === "investments" || currentView === "loans") {
-            fields += fieldMarkup("rate", currentView === "loans" ? "Rente (%)" : "Rendement (%)", "number", [], rate, "Bijv. 4,525", false, false, "0.001");
+            fields += fieldMarkup("rate", currentView === "loans" ? "Rente (%)" : group === "Spaarrekening" ? "Rente per jaar (%)" : "Rendement (%)", "number", [], rate, "Bijv. 4,525", false, false, "0.001");
           }
           if (currentView === "investments") {
-            fields += fieldMarkup("forecastRate", "Prognose: verwacht rendement per jaar (%) (optioneel)", "number", [], entry?.forecastRate ?? "", "Bijv. 6", false, false, "0.001");
+            fields += fieldMarkup("forecastRate", "Prognose: verwacht rendement per jaar (%) (optioneel)", "number", [], entry?.forecastRate ?? "", "Bijv. 6", false, false, "0.001", "forecast-rate-field");
             fields += fieldMarkup("monthlyContribution", "Maandelijkse inleg voor prognose (optioneel)", "number", [], entry?.monthlyContribution ?? "", "0,00", false, false, "0.01");
-            fields += '<p class="field-hint" style="grid-column:1/-1">Vul een verwacht rendement in om voor deze investering een prognose te zien. Het is een schatting, geen garantie.</p>';
+            fields += '<p class="field-hint" id="investment-forecast-hint" style="grid-column:1/-1">Vul een verwacht rendement in om voor deze investering een prognose te zien. Het is een schatting, geen garantie.</p>';
           }
           if (currentView === "loans") {
             fields = fields.replace(/(<input id="rate"[^>]*>)<\/div>/, '$1<p class="field-hint" id="rate-hint"></p></div>');
@@ -2101,13 +2141,27 @@
           }
           fields += `<div class="field full"><label for="note">Notitie (optioneel)</label><textarea id="note" name="note" rows="3" placeholder="Voeg een opmerking toe">${escapeHTML(entry?.note || "")}</textarea></div>`;
           $("#form-fields").innerHTML = fields;
+          if (currentView === "investments") {
+            const groupInput = $("#group");
+            const updateInvestmentRateFields = () => {
+              const isSavingsAccount = groupInput.value === "Spaarrekening";
+              $('label[for="rate"]').textContent = isSavingsAccount ? "Rente per jaar (%)" : "Rendement (%)";
+              $("#forecast-rate-field").hidden = isSavingsAccount;
+              $("#investment-forecast-hint").textContent = isSavingsAccount
+                ? "De opgegeven jaarlijkse rente wordt gebruikt voor de prognose."
+                : "Vul een verwacht rendement in om voor deze investering een prognose te zien. Het is een schatting, geen garantie.";
+            };
+            groupInput.addEventListener("change", updateInvestmentRateFields);
+            updateInvestmentRateFields();
+          }
           if (currentView === "loans") updateSuggestedRate();
           $("#form-error").textContent = "";
           $("#modal-backdrop").hidden = false;
           $("#title").focus();
         }
         function forecastValue(entry, years) {
-          const annual = Number(entry.forecastRate) / 100;
+          const annualRate = entry.group === "Spaarrekening" ? entry.rate : entry.forecastRate;
+          const annual = Number(annualRate) / 100;
           const monthly = Number(entry.monthlyContribution) || 0;
           const months = years * 12;
           const i = (1 + annual) ** (1 / 12) - 1;
@@ -2116,7 +2170,8 @@
           return amount * (1 + i) ** months + monthly * ((1 + i) ** months - 1) / i;
         }
         function hasForecast(entry) {
-          return entry.forecastRate !== undefined && entry.forecastRate !== "" && Number.isFinite(Number(entry.forecastRate));
+          const annualRate = entry.group === "Spaarrekening" ? entry.rate : entry.forecastRate;
+          return annualRate != null && annualRate !== "" && Number.isFinite(Number(annualRate));
         }
         function impliedLoanRate(initial, monthly, residual, startDate, endDate) {
           if (!(initial > 0) || !(monthly > 0) || !startDate || !endDate) return null;
@@ -2517,13 +2572,15 @@
           else if (rateValue !== null) delete entry.rate;
           if (currentView === "investments") {
             const forecastRate = form.get("forecastRate");
-            if (forecastRate !== null && forecastRate !== "" && Number.isFinite(Number(forecastRate))) entry.forecastRate = Math.round(Number(forecastRate) * 1000) / 1000;
+            if (entry.group === "Spaarrekening") delete entry.forecastRate;
+            else if (forecastRate !== null && forecastRate !== "" && Number.isFinite(Number(forecastRate))) entry.forecastRate = Math.round(Number(forecastRate) * 1000) / 1000;
             else delete entry.forecastRate;
             const contribution = form.get("monthlyContribution");
             if (contribution !== null && contribution !== "" && Number(contribution) > 0) entry.monthlyContribution = Number(contribution);
             else delete entry.monthlyContribution;
           }
           if (currentView === "loans") {
+            entry.balanceDate = String(form.get("balanceDate") || localDateValue());
             const startDate = String(form.get("startDate") || "");
             if (startDate) entry.startDate = startDate;
             else delete entry.startDate;
