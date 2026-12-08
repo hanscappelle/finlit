@@ -20,6 +20,14 @@ Verborgen bedragen worden standaard niet in de tabel getoond. Schakel **Toon ver
 
 In het zoekveld kun je ook een exact bedrag invoeren, bijvoorbeeld `12,50` of `€ 1.234,56`. Verborgen bedragen zijn niet op bedrag doorzoekbaar.
 
+### Leningen
+
+Het openstaande bedrag wordt berekend vanaf het initieel geleende bedrag. Elke maand wordt eerst de rente op het saldo berekend (jaarlijkse rente gedeeld door 12, afgerond op centen), waarna de maandbetaling inclusief rente wordt afgetrokken. Zonder opgegeven rente wordt 0% gebruikt. De eerste betaling telt na één maand; bij een kortere maand geldt de laatste dag van die maand. Het saldo daalt niet onder het opgegeven restbedrag of nul. Een toekomstige begindatum geeft voorlopig het initiële bedrag.
+
+Je kunt optioneel een afwijkend totaalbedrag voor de eerste of laatste betaling opgeven. De laatste betaling vereist een einddatum en vervangt de gewone betaling in die kalendermaand, ook als de einddatum niet op de gebruikelijke betaaldag valt. Bij die laatste betaling wordt één maand rente gerekend; daarna stopt de berekening. De eerste en laatste betaling kunnen niet allebei een afwijkend bedrag hebben als ze in dezelfde maand vallen. De sterretjes bij de openstaande bedragen in de tabel geven aan dat het saldo een benadering is: de werkelijke lening kan bijvoorbeeld andere rentedata of afrondingen gebruiken.
+
+Oudere leningen zonder alle benodigde gegevens behouden hun oude saldoberekening en krijgen een melding in de tabel. Bewerk de lening en vul de begindatum, het initiële bedrag en de maandbetaling in om over te schakelen naar de nieuwe berekening. Vul `0` in als er geen maandbetaling is; de rente kan het saldo dan verhogen.
+
 ### Doelen en Taken
 
 In **Doelen & taken** kun je doelstellingen, taken en opmerkingen toevoegen, bewerken en verwijderen. Een doelstelling heeft een titel en een optionele langere beschrijving. Een taak kan optioneel aan een doelstelling worden gekoppeld; de voortgang is het percentage afgeronde gekoppelde taken. 
