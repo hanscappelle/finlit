@@ -309,7 +309,7 @@
 
       .modal-backdrop { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgba(22, 38, 31, .42); }
       .modal-backdrop[hidden] { display: none; }
-      .modal { width: min(440px, 100%); overflow: hidden; border-radius: 12px; background: #fff; box-shadow: 0 18px 60px rgba(18, 38, 29, .2); }
+      .modal { width: min(440px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; border-radius: 12px; background: #fff; box-shadow: 0 18px 60px rgba(18, 38, 29, .2); }
       .modal-header { display: flex; align-items: flex-start; justify-content: space-between; padding: 21px 23px 16px; border-bottom: 1px solid #eff1ee; }
       .modal-header h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 21px; font-weight: 500; }
       .modal-header p { margin: 5px 0 0; color: #8a948e; font-size: 11px; }
@@ -324,6 +324,9 @@
       .field input::placeholder, .field textarea::placeholder { color: #b2bab5; }
       .field textarea { width: 100%; min-height: 76px; resize: vertical; padding: 9px 10px; border: 1px solid #e6eae6; border-radius: 6px; outline: none; color: #3d4b43; background: #fff; font: inherit; font-size: 12px; line-height: 1.5; }
       .field textarea:focus { border-color: #87a795; box-shadow: 0 0 0 3px #e8f0ea; }
+      .valuation-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+      .valuation-row + .valuation-row { margin-top: 8px; }
+      .valuation-row .button-secondary { padding: 0 8px; }
       .form-error { min-height: 16px; margin: 11px 0 0; color: #b5574f; font-size: 11px; }
       .form-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
       .button-secondary { height: 38px; padding: 0 13px; border: 1px solid #e3e8e3; border-radius: 6px; color: #657069; background: #fff; font-size: 11px; }
@@ -785,7 +788,7 @@
           },
           investments: {
             title: "Investeringen", subtitle: "Je beleggingsposities.", add: "Investering toevoegen", singular: "Investering",
-            chartTitle: "Waarde per investering", chartNote: "Huidige waarde van je posities", breakdownTitle: "Verdeling per type", tableTitle: "Jouw investeringen", tableNote: "Huidige waarde van je posities",
+            chartTitle: "Waarde per investering", chartNote: "Recentste ingevoerde waarde van je posities", breakdownTitle: "Verdeling per type", tableTitle: "Jouw investeringen", tableNote: "* berekende waarde is een benadering",
             groupLabel: "Type", groupPlaceholder: "Bijv. ETF", groupOptions: ["ETF", "Aandelen", "Crypto", "Obligaties", "Vastgoed", "Spaargeld", "Spaarrekening", "Overig"], amountLabel: "Huidige waarde", dateLabel: "Aankoopdatum (optioneel)", amountHeader: "Waarde",
             metrics: ["Totale waarde", "Gemiddeld rendement", "Aantal posities", "Totale prognose*"],
           },
@@ -868,6 +871,47 @@
           return new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "short", year: "numeric" }).format(d);
         };
         const localDateValue = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+        function investmentValuationsError(valuations) {
+          if (!Array.isArray(valuations) || !valuations.length) return "Voeg minstens één waarde toe.";
+          const dates = new Set();
+          for (const valuation of valuations) {
+            if (!valuation || typeof valuation.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(valuation.date)
+              || localDateValue(parseDate(valuation.date)) !== valuation.date
+              || valuation.amount === "" || valuation.amount == null || !Number.isFinite(Number(valuation.amount)) || Number(valuation.amount) < 0) {
+              return "Vul een geldige datum en waarde in.";
+            }
+            if (dates.has(valuation.date)) return "Gebruik elke waardedatum slechts één keer.";
+            dates.add(valuation.date);
+          }
+          return "";
+        }
+        function latestInvestmentValuation(entry) {
+          if (!entry.valuations?.length) return null;
+          return entry.valuations.reduce((latest, valuation) => valuation.date > latest.date ? valuation : latest);
+        }
+        function estimatedInvestmentValue(entry, today = localDateValue()) {
+          const latest = latestInvestmentValuation(entry);
+          const hasContribution = entry.monthlyContribution != null && entry.monthlyContribution !== ""
+            && Number.isFinite(Number(entry.monthlyContribution)) && Number(entry.monthlyContribution) >= 0;
+          if (!latest || latest.date > today || (!hasForecast(entry) && !hasContribution)) return null;
+          const annualRate = Number(entry.group === "Spaarrekening" ? entry.rate : entry.forecastRate) || 0;
+          const annualFactor = 1 + annualRate / 100;
+          const dayNumber = (date) => {
+            const [year, month, day] = date.split("-").map(Number);
+            return Date.UTC(year, month - 1, day) / 86400000;
+          };
+          const daysUntilToday = (date) => dayNumber(today) - dayNumber(date);
+          let value = Number(latest.amount) * annualFactor ** (daysUntilToday(latest.date) / 365);
+          const monthly = Number(entry.monthlyContribution) || 0;
+          const start = parseDate(latest.date);
+          const months = fullMonthsBetween(latest.date, today);
+          for (let month = 1; monthly > 0 && month <= months; month++) {
+            const target = new Date(start.getFullYear(), start.getMonth() + month, 1);
+            target.setDate(Math.min(start.getDate(), new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate()));
+            value += monthly * annualFactor ** (daysUntilToday(localDateValue(target)) / 365);
+          }
+          return value;
+        }
         function fullMonthsBetween(startValue, endValue) {
           const start = parseDate(startValue);
           const end = parseDate(endValue);
@@ -1030,6 +1074,18 @@
             parsed[view] = parsed[view].map((entry) => entry && typeof entry === "object"
               ? { ...entry, tags: parseTags(Array.isArray(entry.tags) ? entry.tags.join(", ") : entry.tags) }
               : entry);
+          }
+          for (const entry of parsed.investments) {
+            if (entry?.valuations !== undefined) {
+              const error = investmentValuationsError(entry.valuations);
+              if (error || Number(entry.amount) !== Number(latestInvestmentValuation(entry)?.amount)) {
+                throw new Error(`Ongeldige waardehistoriek bij investeringen. ${error}`);
+              }
+              const annualRate = entry.group === "Spaarrekening" ? entry.rate : entry.forecastRate;
+              if (annualRate != null && annualRate !== "" && (!Number.isFinite(Number(annualRate)) || Number(annualRate) < -100)) {
+                throw new Error("Ongeldig jaarrendement bij investeringen.");
+              }
+            }
           }
           for (const key of ["goals", "tasks", "notes"]) {
             if (parsed[key] === undefined) parsed[key] = [];
@@ -1860,7 +1916,7 @@
             const averageReturn = withReturn.length ? withReturn.reduce((value, entry) => value + Number(entry.rate), 0) / withReturn.length : null;
             const forecastTotal = (years) => selected.reduce((value, entry) => value + (hasForecast(entry) ? forecastValue(entry, years) : Number(entry.amount || 0)), 0);
             card.innerHTML =
-              metricMarkup(configs[currentView].metrics[0], money(total), "Huidige waarde van je posities", "money", "green") +
+              metricMarkup(configs[currentView].metrics[0], money(total), "Recentste ingevoerde waarde van je posities", "money", "green") +
               metricMarkup(configs[currentView].metrics[1], averageReturn === null ? "—" : `${averageReturn.toLocaleString("nl-NL", { maximumFractionDigits: 1 })}%`, averageReturn === null ? "Geen rendement opgegeven" : "Gemiddeld opgegeven rendement", "percent", "blue", averageReturn !== null && averageReturn < 0 ? "negative" : "positive") +
               metricMarkup(configs[currentView].metrics[2], String(count), "Verschillende posities", "chart", "orange") +
               metricMarkup(configs[currentView].metrics[3], selected.some(hasForecast) ? `<span class="forecast-lines"><span>${money(forecastTotal(4))} <small>over 4 jaar</small></span><span>${money(forecastTotal(8))} <small>over 8 jaar</small></span></span>` : "—", selected.some(hasForecast) ? "" : "Geef een verwacht rendement op", "wallet", "green");
@@ -2051,14 +2107,14 @@
           const columns = currentView === "loans"
             ? ["34%", "14%", "8%", "13%", "13%", "18%"]
             : currentView === "investments"
-              ? ["34%", "15%", "13%", "10%", "12%", "16%"]
+              ? ["25%", "13%", "11%", "9%", "14%", "13%", "15%"]
               : ["42%", "17%", "14%", "12%", "15%"];
           $("#table-columns").innerHTML = columns.map((width) => `<col style="width:${width}">`).join("");
-          $("#transaction-table").classList.toggle("wide-table", columns.length === 6);
+          $("#transaction-table").classList.toggle("wide-table", columns.length >= 6);
           if (currentView === "loans") {
             $("#table-head").innerHTML = `<tr>${sortHeader("Lening", "title")}${sortHeader("Type", "group")}${sortHeader("Rente", "rate")}${sortHeader("Einddatum", "date")}${sortHeader(config.amountHeader, "amount")}<th></th></tr>`;
           } else if (currentView === "investments") {
-            $("#table-head").innerHTML = `<tr>${sortHeader("Investering", "title")}${sortHeader("Type", "group")}${sortHeader("Aankoopdatum", "date")}${sortHeader("Rendement", "rate")}${sortHeader(config.amountHeader, "amount")}<th></th></tr>`;
+            $("#table-head").innerHTML = `<tr>${sortHeader("Investering", "title")}${sortHeader("Type", "group")}${sortHeader("Aankoopdatum", "date")}${sortHeader("Rendement", "rate")}${sortHeader("Waarde op datum", "amount")}<th scope="col">Berekende waarde*</th><th></th></tr>`;
           } else {
             $("#table-head").innerHTML = `<tr>${sortHeader("Omschrijving", "title")}${sortHeader(config.groupLabel, "group")}${sortHeader("Datum", "date")}${sortHeader(config.amountHeader, "amount")}<th></th></tr>`;
           }
@@ -2068,7 +2124,7 @@
             const emptyDescription = !$("#show-hidden").checked && periodEntries(currentView, true).some((entry) => entry.hidden)
               ? "Verborgen transacties bestaan nog. Zet ‘Toon verborgen bedragen’ aan om ze terug te zien."
               : hasFilters ? "Pas de zoek- of datumfilters aan." : `Klik op “${config.add}” om te beginnen.`;
-            $("#table-body").innerHTML = `<tr><td class="empty-row" colspan="6"><strong>${emptyMessage}</strong>${emptyDescription}</td></tr>`;
+            $("#table-body").innerHTML = `<tr><td class="empty-row" colspan="${columns.length}"><strong>${emptyMessage}</strong>${emptyDescription}</td></tr>`;
           } else {
             $("#table-body").innerHTML = filtered.map((entry) => {
               const extraCells = currentView === "loans"
@@ -2076,7 +2132,9 @@
                 : currentView === "investments"
                   ? `<td>${entry.date ? dateString(entry.date) : "—"}</td><td>${entry.rate === "" || entry.rate == null ? "—" : `<span class="${Number(entry.rate) >= 0 ? "positive" : "negative"}">${Number(entry.rate) > 0 ? "+" : ""}${Number(entry.rate).toLocaleString("nl-NL")}%</span>`}</td>`
                   : `<td>${dateString(entry.date)}</td>`;
-              const itemSubtitle = entry.hidden ? "Bedrag verborgen · uitgesloten van grafieken" : entry.importedFrom === "Belfius" ? "Belfius · bankafschrift" : entry.transferSource ? `Overgeboekt uit ${entry.transferSource}` : currentView === "loans" ? [hasLoanTerms(entry) ? `Gestart op ${dateString(entry.startDate)}` : "Oude saldoberekening · vul de leninggegevens aan", entry.monthlyPayment ? `${tableMoney(entry.monthlyPayment)} per maand` : "", entry.residual ? `restbedrag ${tableMoney(entry.residual)}` : "", loanDurationLabel(entry)].filter(Boolean).join(" · ") : currentView === "investments" ? (hasForecast(entry) ? `Prognose: ${[2, 4, 8].map((years) => `${tableMoney(forecastValue(entry, years))} (${years} jr)`).join(" · ")}` : "Huidige marktwaarde") : "Eenmalig";
+              const itemSubtitle = entry.hidden ? "Bedrag verborgen · uitgesloten van grafieken" : entry.importedFrom === "Belfius" ? "Belfius · bankafschrift" : entry.transferSource ? `Overgeboekt uit ${entry.transferSource}` : currentView === "loans" ? [hasLoanTerms(entry) ? `Gestart op ${dateString(entry.startDate)}` : "Oude saldoberekening · vul de leninggegevens aan", entry.monthlyPayment ? `${tableMoney(entry.monthlyPayment)} per maand` : "", entry.residual ? `restbedrag ${tableMoney(entry.residual)}` : "", loanDurationLabel(entry)].filter(Boolean).join(" · ") : currentView === "investments" ? (hasForecast(entry) ? `Prognose: ${[2, 4, 8].map((years) => `${tableMoney(forecastValue(entry, years))} (${years} jr)`).join(" · ")}` : "Recentste ingevoerde waarde") : "Eenmalig";
+              const latestValuation = currentView === "investments" ? latestInvestmentValuation(entry) : null;
+              const estimatedValue = currentView === "investments" && !entry.hidden ? estimatedInvestmentValue(entry) : null;
               const tagColor = groupColor(entry.group);
               const entryTags = (entry.tags || []).map((tag) => `<button class="item-tag" type="button" data-action="filter-tag" data-tag="${escapeHTML(tag)}" aria-pressed="${currentTagFilter === tag}" aria-label="Filter op tag ${escapeHTML(tag)}" title="Filter op tag ${escapeHTML(tag)}">${escapeHTML(tag)}</button>`).join("");
               const transferButton = !entry.hidden && (currentView === "income" || currentView === "expenses")
@@ -2087,7 +2145,8 @@
                 <td><div class="item-main">${escapeHTML(entry.title)}</div><div class="item-sub ${entry.hidden ? "item-sub-hidden" : ""}">${itemSubtitle}</div>${entry.note ? `<div class="item-note">${escapeHTML(entry.note)}</div>` : ""}</td>
                 <td><div class="category-cell"><button class="tag tag-filter" type="button" data-action="filter-group" data-group="${escapeHTML(entry.group || "Overig")}" aria-pressed="${currentGroupFilter === (entry.group || "Overig")}" aria-label="Filter op categorie ${escapeHTML(entry.group || "Overig")}" title="Filter op ${escapeHTML(entry.group || "Overig")}" style="color:${tagColor};background:${tagColor}20"><span class="tag-dot" style="background:${tagColor}"></span>${escapeHTML(entry.group || "Overig")}</button>${entryTags ? `<div class="item-tags">${entryTags}</div>` : ""}</div></td>
                 ${extraCells}
-                <td class="amount ${entry.hidden ? "hidden-amount" : ""}">${entry.hidden ? "Verborgen" : currentView === "loans" ? `<span aria-label="${tableMoney(loanBalance(entry))}, benadering">${tableMoney(loanBalance(entry))}*</span>` : tableMoney(entry.amount)}</td>
+                <td class="amount ${entry.hidden ? "hidden-amount" : ""}">${entry.hidden ? "Verborgen" : currentView === "loans" ? `<span aria-label="${tableMoney(loanBalance(entry))}, benadering">${tableMoney(loanBalance(entry))}*</span>` : `${tableMoney(entry.amount)}${currentView === "investments" ? `<div class="item-sub">${latestValuation ? dateString(latestValuation.date) : "Datum onbekend"}</div>` : ""}`}</td>
+                ${currentView === "investments" ? `<td class="amount ${entry.hidden ? "hidden-amount" : ""}">${entry.hidden ? "Verborgen" : estimatedValue === null ? "—" : `<span aria-label="${tableMoney(estimatedValue)}, benadering">${tableMoney(estimatedValue)}*</span>`}</td>` : ""}
                 <td><div class="row-actions">
                   ${transferButton}
                   ${visibilityButton}
@@ -2172,6 +2231,14 @@
           }
           return `<div${wrapperId ? ` id="${wrapperId}"` : ""} class="${cls}"><label for="${id}">${label}</label><input id="${id}" name="${id}" type="${type}" value="${escapeHTML(value)}" placeholder="${escapeHTML(placeholder)}" ${required ? "required" : ""}${type === "number" ? ` min="${id === "rate" ? "-100" : "0"}" step="${step || "0.01"}"` : ""}></div>`;
         }
+        function investmentValuationMarkup(valuation = {}) {
+          const id = crypto.randomUUID();
+          return `<div class="valuation-row">
+            <div class="field"><label for="valuation-amount-${id}">Waarde</label><input id="valuation-amount-${id}" name="valuationAmount" type="number" min="0" step="0.01" value="${escapeHTML(valuation.amount ?? "")}" required></div>
+            <div class="field"><label for="valuation-date-${id}">Datum waarde</label><input id="valuation-date-${id}" name="valuationDate" type="date" max="${localDateValue()}" value="${escapeHTML(valuation.date ?? "")}"></div>
+            <button type="button" class="button-secondary" data-remove-valuation aria-label="Waarde verwijderen">Verwijder</button>
+          </div>`;
+        }
         function openModal(entry = null) {
           activeTransferId = null;
           activeTransferView = null;
@@ -2190,13 +2257,15 @@
           const dateRequired = currentView !== "loans" && currentView !== "investments";
           let fields = fieldMarkup("title", titleLabel, "text", [], title, currentView === "loans" ? "Bijv. Studieschuld" : currentView === "investments" ? "Bijv. Wereld ETF" : currentView === "income" ? "Bijv. Salaris" : "Bijv. Huur", true);
           fields += fieldMarkup("group", config.groupLabel, "select", groupOptionsFor(currentView, group), group);
-          if (currentView !== "loans") fields += fieldMarkup("amount", config.amountLabel, "number", [], amount, "0,00", false, true, "0.01");
+          if (currentView !== "loans" && currentView !== "investments") fields += fieldMarkup("amount", config.amountLabel, "number", [], amount, "0,00", false, true, "0.01");
           fields += fieldMarkup("date", config.dateLabel, dateType, [], date, "", false, dateRequired);
           fields += `<div class="field full"><label for="tags">Tags (optioneel)</label><input id="tags" name="tags" type="text" maxlength="500" value="${escapeHTML((entry?.tags || []).join(", "))}" placeholder="Bijv. Vakantie, Zakelijk"><p class="field-hint">Scheid tags met komma’s. Tags zijn alleen labels en tellen bedragen niet extra mee.</p></div>`;
           if (currentView === "investments" || currentView === "loans") {
             fields += fieldMarkup("rate", currentView === "loans" ? "Rente per jaar (%)" : group === "Spaarrekening" ? "Rente per jaar (%)" : "Rendement (%)", "number", [], rate, "Bijv. 4,525", false, false, "0.001");
           }
           if (currentView === "investments") {
+            const valuations = entry?.valuations?.length ? entry.valuations : [{ amount: entry?.amount ?? "", date: entry ? "" : localDateValue() }];
+            fields += `<div class="field full"><label>Waardehistoriek</label><div id="investment-valuations">${valuations.map(investmentValuationMarkup).join("")}</div><button type="button" class="button-secondary" id="add-valuation">Waarde toevoegen</button><p class="field-hint">Geef voor elke waarde een datum op. Bij een oudere waarde zonder datum is geen schatting mogelijk.</p></div>`;
             fields += fieldMarkup("forecastRate", "Prognose: verwacht rendement per jaar (%) (optioneel)", "number", [], entry?.forecastRate ?? "", "Bijv. 6", false, false, "0.001", "forecast-rate-field");
             fields += fieldMarkup("monthlyContribution", "Maandelijkse inleg voor prognose (optioneel)", "number", [], entry?.monthlyContribution ?? "", "0,00", false, false, "0.01");
             fields += '<p class="field-hint" id="investment-forecast-hint" style="grid-column:1/-1">Vul een verwacht rendement in om voor deze investering een prognose te zien. Het is een schatting, geen garantie.</p>';
@@ -2621,6 +2690,20 @@
           if (event.target.id === "rate") delete event.target.dataset.auto;
           else updateSuggestedRate();
         });
+        $("#form-fields").addEventListener("click", (event) => {
+          if (currentView !== "investments" || activeTransferId) return;
+          if (event.target.closest("#add-valuation")) {
+            $("#investment-valuations").insertAdjacentHTML("beforeend", investmentValuationMarkup({ date: localDateValue() }));
+          } else if (event.target.closest("[data-remove-valuation]")) {
+            const row = event.target.closest(".valuation-row");
+            if ($("#investment-valuations").children.length === 1) {
+              $("#form-error").textContent = "Een investering moet minstens één waarde hebben.";
+              return;
+            }
+            row.remove();
+            $("#form-error").textContent = "";
+          }
+        });
         $("#close-modal").addEventListener("click", closeModal);
         $("#cancel-modal").addEventListener("click", closeModal);
         $("#modal-backdrop").addEventListener("click", (event) => { if (event.target === $("#modal-backdrop")) closeModal(); });
@@ -2632,10 +2715,24 @@
             await saveInvestmentTransfer(form);
             return;
           }
-          const amount = Number(form.get(currentView === "loans" ? "initialAmount" : "amount"));
-          if (!Number.isFinite(amount) || amount <= 0) {
+          const amount = currentView === "investments" ? null : Number(form.get(currentView === "loans" ? "initialAmount" : "amount"));
+          if (currentView !== "investments" && (!Number.isFinite(amount) || amount <= 0)) {
             $("#form-error").textContent = "Vul een bedrag groter dan € 0 in.";
             return;
+          }
+          const valuations = currentView === "investments" ? form.getAll("valuationAmount").map((value, index) => ({
+            amount: value === "" ? "" : Number(value),
+            date: String(form.getAll("valuationDate")[index] || ""),
+          })) : null;
+          const oldEntry = activeEditId ? data[currentView].find((item) => item.id === activeEditId) : null;
+          const undatedLegacy = valuations && valuations.length === 1 && !valuations[0].date
+            && oldEntry && !oldEntry.valuations && valuations[0].amount !== "" && Number.isFinite(valuations[0].amount) && valuations[0].amount >= 0;
+          if (valuations && !undatedLegacy) {
+            const error = investmentValuationsError(valuations);
+            if (error || valuations.some((valuation) => valuation.date > localDateValue())) {
+              $("#form-error").textContent = error || "Een waardedatum kan niet in de toekomst liggen.";
+              return;
+            }
           }
           const previousData = data;
           const previous = activeEditId ? data[currentView].findIndex((item) => item.id === activeEditId) : -1;
@@ -2645,7 +2742,7 @@
             id: activeEditId || crypto.randomUUID(),
             title: String(form.get("title")).trim(),
             group: String(form.get("group")),
-            ...(currentView === "loans" ? {} : { amount }),
+            ...(currentView === "loans" || currentView === "investments" ? {} : { amount }),
             date: String(form.get("date") || ""),
             tags: parseTags(form.get("tags")),
             note: String(form.get("note") || "").trim(),
@@ -2654,12 +2751,19 @@
           if (rateValue !== null && rateValue !== "") entry.rate = Math.round(Number(rateValue) * 1000) / 1000;
           else if (rateValue !== null) delete entry.rate;
           if (currentView === "investments") {
+            if (undatedLegacy) {
+              entry.amount = valuations[0].amount;
+              delete entry.valuations;
+            } else {
+              entry.valuations = valuations;
+              entry.amount = Number(latestInvestmentValuation(entry).amount);
+            }
             const forecastRate = form.get("forecastRate");
             if (entry.group === "Spaarrekening") delete entry.forecastRate;
             else if (forecastRate !== null && forecastRate !== "" && Number.isFinite(Number(forecastRate))) entry.forecastRate = Math.round(Number(forecastRate) * 1000) / 1000;
             else delete entry.forecastRate;
             const contribution = form.get("monthlyContribution");
-            if (contribution !== null && contribution !== "" && Number(contribution) > 0) entry.monthlyContribution = Number(contribution);
+            if (contribution !== null && contribution !== "" && Number.isFinite(Number(contribution)) && Number(contribution) >= 0) entry.monthlyContribution = Number(contribution);
             else delete entry.monthlyContribution;
           }
           if (currentView === "loans") {

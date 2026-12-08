@@ -20,6 +20,12 @@ Verborgen bedragen worden standaard niet in de tabel getoond. Schakel **Toon ver
 
 In het zoekveld kun je ook een exact bedrag invoeren, bijvoorbeeld `12,50` of `€ 1.234,56`. Verborgen bedragen zijn niet op bedrag doorzoekbaar.
 
+### Investeringen
+
+Bij een investering kun je meerdere waardes met een datum toevoegen, aanpassen en verwijderen. De tabel toont de waarde met de recentste datum en daarnaast een berekende waarde voor vandaag. De berekende waarde is een benadering, aangeduid met een sterretje. Bestaande investeringen zonder waardedatum behouden hun waarde; vul een datum in om een berekening te zien.
+
+De benadering verschijnt als een maandelijkse inleg of een verwacht jaarrendement is ingevuld; bij een spaarrekening geldt de jaarlijkse rente. Een ingevulde nul telt ook mee. Zonder rendement of rente wordt 0% gebruikt. Het rendement groeit dagelijks op basis van een jaar van 365 dagen. Een eventuele maandelijkse inleg telt na elke volledige maand vanaf de waardedatum mee. De tabeltotalen en overige grafieken gebruiken de waarde met de recentste datum, niet de benadering.
+
 ### Leningen
 
 Het openstaande bedrag wordt berekend vanaf het initieel geleende bedrag. Elke maand wordt eerst de rente op het saldo berekend (jaarlijkse rente gedeeld door 12, afgerond op centen), waarna de maandbetaling inclusief rente wordt afgetrokken. Zonder opgegeven rente wordt 0% gebruikt. De eerste betaling telt na één maand; bij een kortere maand geldt de laatste dag van die maand. Het saldo daalt niet onder het opgegeven restbedrag of nul. Een toekomstige begindatum geeft voorlopig het initiële bedrag.
